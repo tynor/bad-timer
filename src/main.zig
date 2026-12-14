@@ -201,6 +201,7 @@ fn run(init: std.process.Init) !void {
     var status_buffer: [256]u8 = undefined;
     var status: []const u8 = "";
     var dirty = true;
+    var pending_key: ?u8 = null;
     while (!stopping.load(.monotonic)) {
         if (resized.swap(false, .monotonic)) dirty = true;
         const now = try timer.clock.now();
@@ -232,22 +233,27 @@ fn run(init: std.process.Init) !void {
             try output("\x1b[?2026l\x1b[?7h");
             dirty = false;
         }
-        var readable: c.fd_set = std.mem.zeroes(c.fd_set);
-        c.FD_SET(c.STDIN_FILENO, &readable);
-        var timeout = c.struct_timeval{ .tv_sec = 1, .tv_usec = 0 };
-        const ready = c.select(c.STDIN_FILENO + 1, &readable, null, null, &timeout);
-        if (ready < 0) {
-            if (c.__error().* == c.EINTR) continue;
-            return error.TerminalWaitFailed;
-        }
-        if (ready == 0) continue;
         var key: u8 = undefined;
-        const n = c.read(c.STDIN_FILENO, &key, 1);
-        if (n < 0) {
-            if (c.__error().* == c.EINTR) continue;
-            return error.TerminalReadFailed;
+        if (pending_key) |byte| {
+            key = byte;
+            pending_key = null;
+        } else {
+            var readable: c.fd_set = std.mem.zeroes(c.fd_set);
+            c.FD_SET(c.STDIN_FILENO, &readable);
+            var timeout = c.struct_timeval{ .tv_sec = 1, .tv_usec = 0 };
+            const ready = c.select(c.STDIN_FILENO + 1, &readable, null, null, &timeout);
+            if (ready < 0) {
+                if (c.__error().* == c.EINTR) continue;
+                return error.TerminalWaitFailed;
+            }
+            if (ready == 0) continue;
+            const n = c.read(c.STDIN_FILENO, &key, 1);
+            if (n < 0) {
+                if (c.__error().* == c.EINTR) continue;
+                return error.TerminalReadFailed;
+            }
+            if (n == 0) return error.TerminalDisconnected;
         }
-        if (n == 0) return error.TerminalDisconnected;
         if (key == 'q') break;
         if (if (live.running == null) store.history.unfinished else null) |session| {
             if (key == 27) {
@@ -312,7 +318,7 @@ fn run(init: std.process.Init) !void {
         }
         if (summary != null) {
             if (key == 27) {
-                const arrow = try escapeKey();
+                const arrow = try escapeKey(&pending_key);
                 if (arrow == null) summary = null else if (arrow.? == 'A') {
                     summary_scroll -|= 1;
                 } else if (arrow.? == 'B') summary_scroll = @min(summary_scroll +| 1, summary_max_scroll);
@@ -322,7 +328,7 @@ fn run(init: std.process.Init) !void {
         }
         if (menu) |selected| {
             if (key == 27) {
-                const arrow = try escapeKey();
+                const arrow = try escapeKey(&pending_key);
                 if (arrow == null) {
                     menu = null;
                 } else if (arrow.? == 'A') {
@@ -338,7 +344,7 @@ fn run(init: std.process.Init) !void {
             continue;
         }
         if (key == 27) {
-            _ = try escapeKey();
+            _ = try escapeKey(&pending_key);
             continue;
         }
         if (key == 'e') {
@@ -382,8 +388,7 @@ fn exportReport(allocator: std.mem.Allocator, io: std.Io, sessions: []const time
 const transition = timer.transition;
 
 // Bound escape-sequence reads so a standalone Escape cancels without waiting a second.
-fn escapeKey() !?u8 {
-    var prefix: u8 = 0;
+fn escapeKey(pending_key: *?u8) !?u8 {
     for (0..16) |index| {
         var readable: c.fd_set = std.mem.zeroes(c.fd_set);
         c.FD_SET(c.STDIN_FILENO, &readable);
@@ -399,8 +404,10 @@ fn escapeKey() !?u8 {
         if (count == 0) return error.TerminalDisconnected;
         if (count < 0) return error.TerminalReadFailed;
         if (index == 0) {
-            prefix = byte;
-            if (prefix != '[' and prefix != 'O') return null;
+            if (byte != '[' and byte != 'O') {
+                pending_key.* = byte;
+                return null;
+            }
         } else if (byte >= 0x40 and byte <= 0x7e) {
             return if (index == 1) byte else 0;
         }

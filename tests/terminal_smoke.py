@@ -922,8 +922,10 @@ try:
     screen = receive(master, b"\x1b[?7h")
     assert b"  9  00:00:00  00:00:00  Activity 9" in screen
     assert b"  -  00:00:00  00:00:00  Activity 10" in screen
-    os.write(master, b"1")
-    receive(master, b"Active: Activity 1")
+    os.write(master, b"a")
+    receive_frame(master, b"> 1  Activity 1")
+    os.write(master, b"\x1b1")
+    receive_frame(master, b"Active: Activity 1")
     saved = menu_history.read_bytes()
     os.write(master, b"a")
     screen = receive_frame(master, b"> 1  [running] Activity 1")
