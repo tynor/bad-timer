@@ -279,6 +279,7 @@ fn run(init: std.process.Init) !void {
                     }
                 } else if (key == 127 or key == 8) {
                     end_length -|= 1;
+                    while (end_length > 0 and end_input[end_length] & 0xc0 == 0x80) end_length -= 1;
                     recovery_error = false;
                 } else if (key >= 32 and key != 127) {
                     if (end_length < end_input.len) {

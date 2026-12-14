@@ -769,6 +769,11 @@ for action, duration_input in [(a, d) for d in (False, True) for a in ("save", "
             os.write(master, b"\x1bu" + b"0s" * 128 + b"1h\r")
             receive_frame(master, b"Invalid duration")
             assert history.read_bytes() == start
+            if action == "cancel":
+                os.write(master, "\x1bu1µ\x7fms\r".encode())
+                review = receive_frame(master, b"Recovery duration: 00:00:00.001000000")
+                assert b"Supplied duration: 1ms" in review
+                assert history.read_bytes() == start
         os.write(master, "\x1bu1µs2.5ms\r".encode() if duration_input else b"\x1bt1970-01-01T00:00:01Z\r")
         review = receive_frame(master, b"y: confirm and save")
         assert b"Unix nanoseconds" not in review
